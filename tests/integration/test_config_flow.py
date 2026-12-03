@@ -1218,7 +1218,10 @@ async def test_options_flow_clears_a_source_the_form_did_show(hass: HomeAssistan
     assert CONF_EXTERNAL_TEMPERATURE_SOURCE not in result["data"]
 
 
-async def test_options_form_fields_all_have_a_label(hass: HomeAssistant):
+@pytest.mark.parametrize("source_configured", [False, True])
+async def test_options_form_fields_all_have_a_label(
+    hass: HomeAssistant, source_configured: bool
+):
     """A field without an entry in strings.json renders as its raw key.
 
     That is not a crash and no test catches it downstream, so the form can
@@ -1227,7 +1230,11 @@ async def test_options_form_fields_all_have_a_label(hass: HomeAssistant):
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={"name": "Living Room AC"},
-        options={},
+        options=(
+            {CONF_EXTERNAL_TEMPERATURE_SOURCE: "sensor.room_temperature"}
+            if source_configured
+            else {}
+        ),
     )
     entry.add_to_hass(hass)
 
@@ -1246,14 +1253,16 @@ async def test_options_form_fields_all_have_a_label(hass: HomeAssistant):
     labelled = set(init["data"])
     for group in init["sections"].values():
         labelled |= set(group["data"])
-    # This entry has no source, so the overshoot fields are not rendered -
-    # they are still labelled, and must be.
-    assert fields <= labelled
-    assert labelled - fields == {
+    # Both sets of corrections require an indoor temperature source.
+    source_fields = {
         CONF_OVERSHOOT_COOL,
         CONF_OVERSHOOT_DRY,
         CONF_OVERSHOOT_HEAT,
+        CONF_PREDICTIVE_HEATING,
+        CONF_PREDICTIVE_HEATING_MAX,
     }
+    assert fields <= labelled
+    assert labelled - fields == (set() if source_configured else source_fields)
 
 
 def test_is_matching_compares_unique_ids():
