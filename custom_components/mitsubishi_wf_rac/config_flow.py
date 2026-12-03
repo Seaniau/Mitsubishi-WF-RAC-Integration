@@ -47,6 +47,8 @@ from .const import (
     CONF_OVERSHOOT_COOL,
     CONF_OVERSHOOT_DRY,
     CONF_OVERSHOOT_HEAT,
+    CONF_PREDICTIVE_HEATING,
+    CONF_PREDICTIVE_HEATING_MAX,
     CONF_SERVICE_DATA_REQUESTS,
     CONF_TARGET_OFFSET,
     CONF_TARGET_OFFSET_COOL,
@@ -56,12 +58,14 @@ from .const import (
     OVERSHOOT_MAX,
 )
 from .coordinator import AVAILABILITY_FAILURE_LIMIT_MIN
+from .predictive_heating import DEFAULT_MAX_PREDICTIVE_OFFSET, MAX_PREDICTIVE_OFFSET
 
 _LOGGER = logging.getLogger(__name__)
 
 # Form-only keys: sections group the fields in the dialog, they are not
 # options themselves and never reach entry.options - see async_step_init.
 SECTION_INDOOR_TEMPERATURE_SOURCE = "indoor_temperature_source"
+SECTION_PREDICTIVE_HEATING = "predictive_heating"
 SECTION_SETPOINT_OFFSETS = "setpoint_offsets"
 SECTION_SENSOR_OFFSETS = "sensor_offsets"
 
@@ -738,7 +742,13 @@ class WfRacOptionsFlowHandler(config_entries.OptionsFlowWithReload):
             if self._source_configured:
                 keys.add(CONF_EXTERNAL_TEMPERATURE_SOURCE)
         elif self._source_configured:
-            keys |= {CONF_OVERSHOOT_COOL, CONF_OVERSHOOT_DRY, CONF_OVERSHOOT_HEAT}
+            keys |= {
+                CONF_OVERSHOOT_COOL,
+                CONF_OVERSHOOT_DRY,
+                CONF_OVERSHOOT_HEAT,
+                CONF_PREDICTIVE_HEATING,
+                CONF_PREDICTIVE_HEATING_MAX,
+            }
         return keys
 
     async def async_step_init(
@@ -934,6 +944,33 @@ class WfRacOptionsFlowHandler(config_entries.OptionsFlowWithReload):
             sections[vol.Required(SECTION_INDOOR_TEMPERATURE_SOURCE)] = section(
                 vol.Schema(source_fields),  # type: ignore[arg-type]
                 {"collapsed": False},
+            )
+        if self._source_configured and not self._reduced_status_block:
+            sections[vol.Optional(SECTION_PREDICTIVE_HEATING, default=dict)] = section(
+                vol.Schema(
+                    {
+                        vol.Optional(
+                            CONF_PREDICTIVE_HEATING,
+                            default=options.get(CONF_PREDICTIVE_HEATING, False),
+                        ): bool,
+                        vol.Optional(
+                            CONF_PREDICTIVE_HEATING_MAX,
+                            default=options.get(
+                                CONF_PREDICTIVE_HEATING_MAX,
+                                DEFAULT_MAX_PREDICTIVE_OFFSET,
+                            ),
+                        ): selector.NumberSelector(
+                            selector.NumberSelectorConfig(
+                                min=0.25,
+                                max=MAX_PREDICTIVE_OFFSET,
+                                step=0.25,
+                                mode=selector.NumberSelectorMode.BOX,
+                                unit_of_measurement=UnitOfTemperature.CELSIUS,
+                            )
+                        ),
+                    }
+                ),  # type: ignore[arg-type]
+                {"collapsed": True},
             )
 
         return self.async_show_form(

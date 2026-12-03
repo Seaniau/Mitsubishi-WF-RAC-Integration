@@ -23,6 +23,7 @@ from pywfrac import (
     EXTERNAL_TEMPERATURE_MIN,
     SERVICE_DATA_INDOOR_COIL_RAW,
 )
+from pywfrac.utils import indoorTempList
 
 from .const import (
     CONF_EXTERNAL_TEMPERATURE_SOURCE,
@@ -81,6 +82,7 @@ class ExternalTemperatureFeed:
         # half a degree and the room is reported half a degree colder. Kept
         # here because corrected() is what applies it to a frame.
         self.half_step: float | None = None
+        self.predictive_offset = 0.0
 
     @property
     def suspended(self) -> bool:
@@ -317,6 +319,13 @@ class ExternalTemperatureFeed:
         else:
             self._written.append(written)
 
+    @property
+    def last_sent_temperature(self) -> float | None:
+        """Return the most recent external temperature actually sent on the wire."""
+        if not self._written or self.wire_value is None:
+            return None
+        return indoorTempList[self._written[-1]]
+
     def corrected(self, temperature: float | None, operation_mode: int) -> float | None:
         """Bend the room temperature we hand the unit by its overshoot.
 
@@ -340,12 +349,8 @@ class ExternalTemperatureFeed:
         uncorrected: which direction it is running in is CoolHotJudge, a value
         some units never report.
 
-        Everything that enters the integration is checked against the span
-        byte 5 can carry (the action's schema, a restored override, a source
-        reading); the sum with the correction is not, and
-        encode_external_temperature() raises rather than saturating - the
-        frame is then dropped with a warning, and the next one too, for as
-        long as the reading stays out there.
+        In heat mode the opt-in prediction adds its own correction. The
+        combined value is bounded by the span byte 5 can encode.
         """
         if temperature is None:
             return None
@@ -353,7 +358,7 @@ class ExternalTemperatureFeed:
         if operation_mode in (OPERATION_MODE_COOL, OPERATION_MODE_DRY):
             shift = -overshoot
         elif operation_mode == OPERATION_MODE_HEAT:
-            shift = overshoot
+            shift = overshoot + self.predictive_offset
         else:
             return temperature
         # A half-degree setpoint was sent one half lower, so the unit has to

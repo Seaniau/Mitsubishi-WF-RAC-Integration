@@ -14,6 +14,7 @@ from pywfrac import AccountManagementVersion, WfRacError
 from custom_components import mitsubishi_wf_rac
 from custom_components.mitsubishi_wf_rac.config_flow import (
     SECTION_INDOOR_TEMPERATURE_SOURCE,
+    SECTION_PREDICTIVE_HEATING,
     SECTION_SENSOR_OFFSETS,
     SECTION_SETPOINT_OFFSETS,
 )
@@ -30,6 +31,8 @@ from custom_components.mitsubishi_wf_rac.const import (
     CONF_OVERSHOOT_COOL,
     CONF_OVERSHOOT_DRY,
     CONF_OVERSHOOT_HEAT,
+    CONF_PREDICTIVE_HEATING,
+    CONF_PREDICTIVE_HEATING_MAX,
     CONF_TARGET_OFFSET,
     CONF_TARGET_OFFSET_COOL,
     CONF_TARGET_OFFSET_HEAT,
@@ -665,6 +668,8 @@ _OPTION_SECTIONS = {
     CONF_OVERSHOOT_COOL: SECTION_INDOOR_TEMPERATURE_SOURCE,
     CONF_OVERSHOOT_DRY: SECTION_INDOOR_TEMPERATURE_SOURCE,
     CONF_OVERSHOOT_HEAT: SECTION_INDOOR_TEMPERATURE_SOURCE,
+    CONF_PREDICTIVE_HEATING: SECTION_PREDICTIVE_HEATING,
+    CONF_PREDICTIVE_HEATING_MAX: SECTION_PREDICTIVE_HEATING,
     CONF_TARGET_OFFSET: SECTION_SETPOINT_OFFSETS,
     CONF_TARGET_OFFSET_COOL: SECTION_SETPOINT_OFFSETS,
     CONF_TARGET_OFFSET_HEAT: SECTION_SETPOINT_OFFSETS,
@@ -689,7 +694,7 @@ def _form_input(values: dict | None = None) -> dict:
         if section is None:
             nested[key] = value
         else:
-            nested[section][key] = value
+            nested.setdefault(section, {})[key] = value
     return nested
 
 
@@ -1112,6 +1117,28 @@ async def test_options_flow_opens_the_cooling_overshoot_on_the_measured_figure(
     result = await hass.config_entries.options.async_init(entry.entry_id)
     validated = result["data_schema"](_form_input())[SECTION_INDOOR_TEMPERATURE_SOURCE]
     assert validated[CONF_OVERSHOOT_COOL] == 0.0
+
+
+async def test_options_flow_predictive_heating_defaults_off_and_saves_per_unit(hass):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"name": "Office AC"},
+        options={CONF_EXTERNAL_TEMPERATURE_SOURCE: "sensor.office_temperature"},
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    form = result["data_schema"]
+    assert form(_form_input())[SECTION_PREDICTIVE_HEATING] == {
+        CONF_PREDICTIVE_HEATING: False,
+        CONF_PREDICTIVE_HEATING_MAX: 1.5,
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _form_input({CONF_PREDICTIVE_HEATING: True, CONF_PREDICTIVE_HEATING_MAX: 0.75}),
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PREDICTIVE_HEATING] is True
+    assert result["data"][CONF_PREDICTIVE_HEATING_MAX] == 0.75
 
 
 async def test_options_flow_saves_a_dry_overshoot(hass: HomeAssistant):
