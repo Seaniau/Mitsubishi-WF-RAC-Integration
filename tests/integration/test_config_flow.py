@@ -17,6 +17,7 @@ from custom_components.mitsubishi_wf_rac.config_flow import (
     SECTION_PREDICTIVE_HEATING,
     SECTION_SENSOR_OFFSETS,
     SECTION_SETPOINT_OFFSETS,
+    WfRacConfigFlow,
 )
 from custom_components.mitsubishi_wf_rac.const import (
     CONF_AIRCO_ID,
@@ -39,6 +40,7 @@ from custom_components.mitsubishi_wf_rac.const import (
     DOMAIN,
 )
 from homeassistant import config_entries
+from homeassistant.components.config.config_entries import OptionManagerFlowIndexView
 from homeassistant.const import CONF_DEVICE_ID, CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData, section
@@ -1128,7 +1130,8 @@ async def test_options_flow_predictive_heating_defaults_off_and_saves_per_unit(h
     entry.add_to_hass(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     form = result["data_schema"]
-    assert form(_form_input())[SECTION_PREDICTIVE_HEATING] == {
+    input_with_section = {**_form_input(), SECTION_PREDICTIVE_HEATING: {}}
+    assert form(input_with_section)[SECTION_PREDICTIVE_HEATING] == {
         CONF_PREDICTIVE_HEATING: False,
         CONF_PREDICTIVE_HEATING_MAX: 1.5,
     }
@@ -1139,6 +1142,82 @@ async def test_options_flow_predictive_heating_defaults_off_and_saves_per_unit(h
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_PREDICTIVE_HEATING] is True
     assert result["data"][CONF_PREDICTIVE_HEATING_MAX] == 0.75
+
+
+async def test_options_flow_predictive_heating_survives_reload_and_reopening(hass):
+    source = {CONF_EXTERNAL_TEMPERATURE_SOURCE: "sensor.office_temperature"}
+    enabled = {CONF_PREDICTIVE_HEATING: True, CONF_PREDICTIVE_HEATING_MAX: 0.75}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"name": "Office AC"},
+        options=source,
+        version=WfRacConfigFlow.VERSION,
+        minor_version=WfRacConfigFlow.MINOR_VERSION,
+    )
+    entry.add_to_hass(hass)
+    manager = hass.config_entries.options
+
+    with (
+        patch.object(mitsubishi_wf_rac, "async_setup", return_value=True),
+        patch.object(
+            mitsubishi_wf_rac, "async_setup_entry", return_value=True
+        ) as setup,
+        patch.object(
+            mitsubishi_wf_rac, "async_unload_entry", return_value=True
+        ) as unload,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        result = await manager.async_init(entry.entry_id)
+        result = await manager.async_configure(
+            result["flow_id"], _form_input({**source, **enabled})
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+        unload.assert_awaited_once_with(hass, entry)
+        assert setup.await_count == 2
+        assert entry.state is config_entries.ConfigEntryState.LOADED
+        assert {key: entry.options[key] for key in enabled} == enabled
+
+        reopened = await manager.async_init(entry.entry_id)
+        form = OptionManagerFlowIndexView(manager)._prepare_result_json(reopened)
+        group = next(
+            field
+            for field in form["data_schema"]
+            if field["name"] == SECTION_PREDICTIVE_HEATING
+        )
+        assert group["type"] == "expandable"
+        # A default on the section overrides the individual field defaults
+        # when the frontend builds the initial form data.
+        assert "default" not in group
+        defaults = {field["name"]: field["default"] for field in group["schema"]}
+        assert defaults == enabled
+        assert defaults[CONF_PREDICTIVE_HEATING] is True
+
+        result = await manager.async_configure(
+            reopened["flow_id"],
+            _form_input({**source, CONF_FIRMWARE_UPDATE_CHECK: True}),
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+        assert entry.options[CONF_FIRMWARE_UPDATE_CHECK] is True
+        assert {key: entry.options[key] for key in enabled} == enabled
+
+        # Preserve omission, but honor an explicit request to switch it off.
+        result = await manager.async_init(entry.entry_id)
+        await manager.async_configure(
+            result["flow_id"],
+            _form_input(
+                {
+                    **source,
+                    CONF_FIRMWARE_UPDATE_CHECK: True,
+                    CONF_PREDICTIVE_HEATING: False,
+                }
+            ),
+        )
+        await hass.async_block_till_done()
+        assert entry.options[CONF_PREDICTIVE_HEATING] is False
+        assert entry.options[CONF_PREDICTIVE_HEATING_MAX] == 0.75
+        assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_options_flow_saves_a_dry_overshoot(hass: HomeAssistant):

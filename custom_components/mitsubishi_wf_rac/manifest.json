@@ -18,7 +18,7 @@
   "requirements": [
     "pywfrac==0.1.18"
   ],
-  "version": "2026.12.1-beta2+seaniau.1",
+  "version": "2026.12.1-beta2+seaniau.2",
   "zeroconf": [
     "_beaver._tcp.local."
   ]

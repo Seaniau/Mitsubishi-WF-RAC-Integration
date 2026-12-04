@@ -772,8 +772,15 @@ class WfRacOptionsFlowHandler(config_entries.OptionsFlowWithReload):
             # or it is dropped. That is how the overshoot figures survive
             # removing the source that hides them. A field that was shown and
             # left empty is meant to be empty and is not carried over.
+            rendered_keys = self._rendered_option_keys()
+            if SECTION_PREDICTIVE_HEATING not in user_input:
+                # The optional section can be omitted on an unrelated edit.
+                rendered_keys -= {
+                    CONF_PREDICTIVE_HEATING,
+                    CONF_PREDICTIVE_HEATING_MAX,
+                }
             for key, value in self.config_entry.options.items():
-                if key not in self._rendered_option_keys():
+                if key not in rendered_keys:
                     data.setdefault(key, value)
             return self.async_create_entry(title="", data=data)
 
@@ -946,7 +953,8 @@ class WfRacOptionsFlowHandler(config_entries.OptionsFlowWithReload):
                 {"collapsed": False},
             )
         if self._source_configured and not self._reduced_status_block:
-            sections[vol.Optional(SECTION_PREDICTIVE_HEATING, default=dict)] = section(
+            # A section default makes the frontend skip its fields' defaults.
+            sections[vol.Optional(SECTION_PREDICTIVE_HEATING)] = section(
                 vol.Schema(
                     {
                         vol.Optional(
