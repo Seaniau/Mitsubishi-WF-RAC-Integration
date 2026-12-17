@@ -699,9 +699,8 @@ class AircoClimate(WfRacEntity, ClimateEntity, RestoreEntity):
 
         The union of every mode's own range, each carrying its target offset
         since that is the number the card shows. It is also the range a
-        setpoint is accepted in: the Home Leave temperatures are part of the
-        per-mode ranges on units that have Home Leave, so nothing the card
-        offers is refused afterwards.
+        setpoint is accepted in: a value the current mode cannot hold goes to
+        that mode's nearest limit instead of being refused.
         """
         return self._displayed_setpoint_range(None)
 
@@ -735,11 +734,17 @@ class AircoClimate(WfRacEntity, ClimateEntity, RestoreEntity):
         )
         min_temp, max_temp = self._displayed_setpoint_range(target_hvac_mode)
 
-        # Naming the mode is the whole message: the range depends on it, and
-        # an automation that sets a setpoint before switching mode gets
-        # measured against the mode it is leaving. Saying so - and that
-        # hvac_mode belongs in the same call - is the difference between a
-        # rejection and a fix.
+        # min_temp/max_temp advertise the union over every mode, so the card
+        # and clients that boost to max_temp offer values this mode cannot
+        # hold: 31 in heating, 10 in cooling. Refusing them would leave the
+        # unit on its previous setpoint, which may be a standby one, so a value
+        # inside the advertised range goes to the mode's nearest limit. Only a
+        # value outside it - which Home Assistant normally rejects before the
+        # entity sees the call - is refused below.
+        advertised_min, advertised_max = self._advertised_range()
+        if advertised_min <= set_temp <= advertised_max:
+            set_temp = max(min_temp, min(max_temp, set_temp))
+
         if set_temp < min_temp:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -962,7 +967,21 @@ class AircoClimate(WfRacEntity, ClimateEntity, RestoreEntity):
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
-        await self._queue_with_half_step(self._hvac_mode_params(hvac_mode), hvac_mode)
+        params = self._hvac_mode_params(hvac_mode)
+        if hvac_mode == HVACMode.OFF:
+            params = {**params, **self._cancel_self_clean()}
+        await self._queue_with_half_step(params, hvac_mode)
+
+    def _cancel_self_clean(self) -> dict[AirconCommands, Any]:
+        """The cancel bit, if the unit is drying its coil after a stop.
+
+        Switching off a unit that is already off and running its self-clean
+        ends the run: the official app sends this bit when its off button is
+        pressed again while it shows the cleaning, and nothing else.
+        """
+        if self._self_clean_running(self.coordinator.airco):
+            return {AirconCommands.IsSelfCleanReset: True}
+        return {}
 
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         """Set new target swing operation."""
@@ -1042,8 +1061,10 @@ class AircoClimate(WfRacEntity, ClimateEntity, RestoreEntity):
         self._set_external_temperature_override(temperature)
 
     async def async_turn_off(self) -> None:
-        """Turn the entity off."""
-        await self.coordinator.async_queue_command({AirconCommands.Operation: False})
+        """Turn the entity off, ending a self-clean run if one is going."""
+        await self.coordinator.async_queue_command(
+            {AirconCommands.Operation: False, **self._cancel_self_clean()}
+        )
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Enter or leave the unit's Home Leave mode.
@@ -1224,7 +1245,9 @@ class AircoClimate(WfRacEntity, ClimateEntity, RestoreEntity):
 
         if airco.Operation is False:
             self._attr_hvac_mode = HVACMode.OFF
-            self._attr_hvac_action = HVACAction.OFF
+            self._attr_hvac_action = (
+                HVACAction.DRYING if self._self_clean_running(airco) else HVACAction.OFF
+            )
         else:
             self._attr_hvac_action = self._determine_hvac_action(airco)
 
@@ -1233,6 +1256,19 @@ class AircoClimate(WfRacEntity, ClimateEntity, RestoreEntity):
         # official app or the IR remote.
         if self.supported_features & ClimateEntityFeature.PRESET_MODE:
             self._attr_preset_mode = PRESET_AWAY if airco.Vacant else PRESET_NONE
+
+    @staticmethod
+    def _self_clean_running(airco: Aircon) -> bool:
+        """Whether a switched-off unit is drying its coil after a stop.
+
+        Models that list self-clean go on running for a while after being
+        switched off, to dry the indoor heat exchanger, and set a bit in the
+        status block while they do. The official app only reads that bit on
+        those models, so neither does this; on others it is never set.
+        """
+        return bool(
+            airco.Capabilities.self_clean_operation and airco.IsSelfCleanOperation
+        )
 
     def _determine_hvac_action(self, airco: Aircon) -> HVACAction | None:
         """Determine the current HVAC action from operation mode and state.

@@ -173,6 +173,31 @@ async def test_commands_reach_the_module(
     assert _sent(mock_repository) == expected
 
 
+@pytest.mark.parametrize("aircon_fields", [{**model(1), "IsSelfCleanOperation": True}])
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        pytest.param(SERVICE_TURN_OFF, {}, id="turn_off"),
+        pytest.param(
+            SERVICE_SET_HVAC_MODE, {ATTR_HVAC_MODE: HVACMode.OFF}, id="hvac_mode_off"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_off_during_the_self_clean_run_cancels_it(
+    hass: HomeAssistant,
+    mock_repository: MagicMock,
+    service: str,
+    data: dict[str, Any],
+) -> None:
+    """Off again while drying is what ends the run in the official app."""
+    await _call(hass, service, data)
+
+    sent = _sent(mock_repository)
+    assert sent[AirconCommands.Operation] is False
+    assert sent[AirconCommands.IsSelfCleanReset] is True
+
+
 @pytest.mark.usefixtures("init_integration")
 async def test_the_answer_to_a_command_reaches_the_state(
     hass: HomeAssistant,
@@ -517,6 +542,21 @@ async def test_commands_issued_together_become_one_command(
             id="defrost-while-cooling",
         ),
         pytest.param({}, HVACAction.OFF, id="off"),
+        pytest.param(
+            {**model(1), "IsSelfCleanOperation": True},
+            HVACAction.DRYING,
+            id="self-clean-after-stop",
+        ),
+        pytest.param(
+            {**model(0), "IsSelfCleanOperation": True},
+            HVACAction.OFF,
+            id="self-clean-bit-on-a-model-without-it",
+        ),
+        pytest.param(
+            {**model(1), "IsSelfCleanOperation": False},
+            HVACAction.OFF,
+            id="self-clean-over",
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -554,16 +594,17 @@ async def test_every_operation_mode_maps_to_an_hvac_mode(
 
 @pytest.mark.parametrize("aircon_fields", [model(2)])
 @pytest.mark.usefixtures("init_integration")
-async def test_temperature_below_the_units_range_is_refused(
-    hass: HomeAssistant,
+async def test_a_setpoint_below_the_heating_floor_goes_to_the_floor(
+    hass: HomeAssistant, mock_repository: MagicMock
 ) -> None:
-    """The floor depends on the mode, and naming it is the whole message."""
-    with pytest.raises(ServiceValidationError, match="heat"):
-        await _call(
-            hass,
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: 17.0, ATTR_HVAC_MODE: HVACMode.HEAT},
-        )
+    """17 is inside the advertised range through cooling, but heating starts at 18."""
+    await _call(
+        hass,
+        SERVICE_SET_TEMPERATURE,
+        {ATTR_TEMPERATURE: 17.0, ATTR_HVAC_MODE: HVACMode.HEAT},
+    )
+
+    assert _sent(mock_repository)[AirconCommands.PresetTemp] == 18.0
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -727,21 +768,27 @@ async def test_the_advertised_range_spans_every_mode(hass: HomeAssistant) -> Non
 
 
 @pytest.mark.parametrize(
-    ("aircon_fields", "temperature"),
+    ("aircon_fields", "temperature", "sent"),
     [
-        pytest.param(WIDE_RANGE_HEATING, 33.0, id="the cooling ceiling while heating"),
         pytest.param(
-            {**model(3), **RUNNING_COOL}, 10.0, id="the heating floor while cooling"
+            WIDE_RANGE_HEATING, 33.0, 30.0, id="the cooling ceiling while heating"
+        ),
+        pytest.param(
+            {**model(3), **RUNNING_COOL},
+            10.0,
+            16.0,
+            id="the heating floor while cooling",
         ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
-async def test_a_setpoint_outside_the_running_mode_is_refused(
-    hass: HomeAssistant, temperature: float
+async def test_a_setpoint_outside_the_running_mode_goes_to_its_limit(
+    hass: HomeAssistant, mock_repository: MagicMock, temperature: float, sent: float
 ) -> None:
     """A setpoint is held to its mode's own range."""
-    with pytest.raises(ServiceValidationError):
-        await _call(hass, SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: temperature})
+    await _call(hass, SERVICE_SET_TEMPERATURE, {ATTR_TEMPERATURE: temperature})
+
+    assert _sent(mock_repository)[AirconCommands.PresetTemp] == sent
 
 
 @pytest.mark.parametrize("aircon_fields", [RUNNING_HEAT])
@@ -760,23 +807,37 @@ async def test_a_combined_call_is_measured_against_the_mode_it_switches_to(
 
 
 @pytest.mark.parametrize(
-    ("aircon_fields", "temperature"),
+    ("aircon_fields", "temperature", "sent"),
     [
-        pytest.param(model(2), 17.0, id="below_the_heating_floor"),
-        pytest.param(model(3), 9.0, id="below_the_wide_heating_floor"),
-        pytest.param(model(3), 32.0, id="above_the_heating_ceiling"),
+        pytest.param(model(2), 17.0, 18.0, id="below_the_heating_floor"),
+        pytest.param(model(3), 32.0, 30.0, id="above_the_heating_ceiling"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
 async def test_a_setpoint_is_measured_against_the_mode_being_switched_to(
-    hass: HomeAssistant, temperature: float
+    hass: HomeAssistant, mock_repository: MagicMock, temperature: float, sent: float
 ) -> None:
     """While off, the union range would pass values the target mode does not take."""
+    await _call(
+        hass,
+        SERVICE_SET_TEMPERATURE,
+        {ATTR_TEMPERATURE: temperature, ATTR_HVAC_MODE: HVACMode.HEAT},
+    )
+
+    assert _sent(mock_repository)[AirconCommands.PresetTemp] == sent
+
+
+@pytest.mark.parametrize("aircon_fields", [model(3)])
+@pytest.mark.usefixtures("init_integration")
+async def test_a_setpoint_outside_the_advertised_range_is_refused(
+    hass: HomeAssistant,
+) -> None:
+    """Only a value no mode offers is refused, and nothing reaches the unit."""
     with pytest.raises(ServiceValidationError):
         await _call(
             hass,
             SERVICE_SET_TEMPERATURE,
-            {ATTR_TEMPERATURE: temperature, ATTR_HVAC_MODE: HVACMode.HEAT},
+            {ATTR_TEMPERATURE: 9.0, ATTR_HVAC_MODE: HVACMode.HEAT},
         )
 
 

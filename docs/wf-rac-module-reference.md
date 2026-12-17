@@ -290,6 +290,13 @@ handshake blocks that thread: a client that connects and sends nothing stalls
 every other request for about 18 s until keepalive gives up. `[FW]` (029 image)
 Close connections promptly and do not probe the port with bare TCP connects.
 
+**Response time.** A `getAirconStat` on an idle unit comes back in about
+1.5 s, TLS handshake included. `[HW]` A request that queues behind a stalled
+connection waits out those 18 s first, so a slow answer usually means someone
+else is holding the thread, not that the unit is busy. Allow at least 20 s per
+request. A 5 s timeout gives up on a healthy unit and the retry joins the same
+queue. `[INF]`
+
 **Practical rule, confirmed in the field:** one connection at a time, at least
 **1 second** between requests, per device. `[HW]` Violating it produces dropouts
 that look like a flaky network.
@@ -1386,6 +1393,10 @@ What a client has to expect:
   ([#406](https://github.com/blues-sechseck/Mitsubishi-WF-RAC-Integration/issues/406)).
   `[UR]` The 025 image could not be read, so for that branch the mechanism is an
   inference from the symptom. `[INF]`
+- **033/222 does not reliably end it.** Some modules on `WF-RAC-HTTPS` 033/222
+  no longer reset hourly `[HW]`, others still do, with the one-hour outage on
+  51443 above ([#406](https://github.com/blues-sechseck/Mitsubishi-WF-RAC-Integration/issues/406)).
+  `[UR]` A client on 033/222 has to handle both.
 
 ### 6.7 Left/right vanes and 3D-auto, on units with the legacy bus signature
 

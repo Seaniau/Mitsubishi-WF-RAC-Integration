@@ -37,14 +37,15 @@ Created by [@jeatheak](https://github.com/jeatheak). In July 2026, jeatheak tran
 of this repository to [@blues-sechseck](https://github.com/blues-sechseck), who continues to
 maintain it. Thanks, jeatheak, for building this in the first place!
 
+Coming from a version before 2026.8? The `fan_mode` and swing mode values were renamed to
+lowercase then (`"Quiet"` → `"quiet"`, `"Up/Down Auto"` → `"up_down_auto"`); automations using
+the old strings need updating. The [2026.8 release notes](https://github.com/blues-sechseck/Mitsubishi-WF-RAC-Integration/releases/tag/2026.8)
+list them all.
+
 ## How this is built
 
 This integration is developed with AI assistance. Every change is reviewed by me
 and tested on real hardware before it ships; bugs are mine, not the tool's.
-
-## ⚠️ Coming from the original repo? Check your automations
-
-Since [2026.8](https://github.com/blues-sechseck/Mitsubishi-WF-RAC-Integration/releases/tag/2026.8), the `fan_mode`/`swing_mode`/`swing_horizontal_mode` state values were renamed to snake_case (e.g. `"Up/Down Auto"` → `"up_down_auto"`, `"Quiet"` → `"quiet"`, `"3D Auto"` → `"3d_auto"`) to satisfy Home Assistant's own validation rules — the old capitalized values were never actually valid. If you have automations, scripts, or dashboards that call `climate.set_fan_mode`, `select.select_option`, or the `set_horizontal_swing_mode`/`set_vertical_swing_mode` services with the old capitalized strings, update them to the new lowercase values. See the [2026.8 release notes](https://github.com/blues-sechseck/Mitsubishi-WF-RAC-Integration/releases/tag/2026.8) for the full list.
 
 # Todo 📃 and Bug report 🐞
 
@@ -120,11 +121,11 @@ This integration creates one device per airco with the following entities.
 | | `swing_mode` | `up_down_auto`, `highest`, `middle`, `normal`, `lowest`, `3d_auto` | Vertical louver position. `3d_auto` hands vertical *and* horizontal swing over to the unit's own automatic mode. |
 | | `swing_horizontal_mode` | `left_right_auto`, `left_left`, `left_center`, `center_center`, `center_right`, `right_right`, `left_right`, `right_left`, `3d_auto` | Horizontal louver position. `3d_auto` behaves as above. |
 | | `target_temperature` | 16–30 °C (cool), 18–30 °C (other modes) | Setpoint. Cooling accepts a lower minimum than heating/auto/dry in practice. On units with Home Leave, heating takes 10–30 °C and cooling up to 31 °C directly; below 18 °C (heating) or at 31 °C (cooling) the unit runs in Home Leave and the `preset_mode` reads `away`. With a Target Temp. Offset set, the offered range moves with it - see the sign convention below. |
-| | `min_temp` / `max_temp` | °C | The widest range the card offers, and the range a setpoint is accepted in. On units with the `away` preset it spans 10 °C (heating) to 31 °C (cooling), Home Leave included. Per mode, the ranges above apply. |
+| | `min_temp` / `max_temp` | °C | The widest range the card offers, and the range a setpoint is accepted in. On units with the `away` preset it spans 10 °C (heating) to 31 °C (cooling), Home Leave included. Per mode, the ranges above apply: a setpoint outside them goes to the nearest value the mode accepts (31 °C in heating becomes 30 °C). |
 | | `current_temperature` | °C | Indoor temperature as measured by the unit, corrected by the "Indoor Temp. Sensor Offset" option if set. |
 | | `preset_mode` | `none`, `away` | Only on units that report the Vacant bit. `away` is the unit's own Home Leave Mode. A setpoint below 18 °C in heating or at 31 °C in cooling puts the unit in it as well, and the preset then reads `away`; setting `away` is the shortcut to the unit's own Home Leave temperature, entered with the away-target of the direction the unit is currently running in - so it needs `cool` or `heat`, and refuses in `auto`/`dry`/`fan_only`. To name the direction, send `climate.set_temperature` with the `hvac_mode` and a Home Leave temperature instead. |
 | | `target_temperature` step | 0.5 °C | The setpoint travels the wire in 0.5 K steps; anything finer is rounded to the nearest half. The unit itself works in whole degrees and rounds a half-degree setpoint up - unless an indoor temperature source is feeding it a room temperature, see [Half-degree setpoints](#half-degree-setpoints). |
-| | `hvac_action` | `off`, `idle`, `cooling`, `heating`, `preheating`, `defrosting`, `drying`, `fan` | What the unit is actually doing right now. `idle` means the unit is on but the compressor is stopped (e.g. setpoint satisfied) - same signal as the Compressor Demand binary sensor below. `preheating` means the unit holds the fan back after a heating start until the indoor coil is warm; `defrosting` means the unit is in a reverse-cycle defrost while heating, judged from the status bit that flags it, with the indoor coil as a fallback when the unit gives no status byte. `preheating` comes from operation data and shows up only while at least one operation-data sensor is enabled: it rides along on requests that go out anyway, and the climate entity never causes a request of its own. `defrosting` needs no request, but the coil fallback only works while the coil reading is requested. In `auto` mode, `cooling`/`heating` reflects the unit's own cool/heat decision, not just the configured mode. |
+| | `hvac_action` | `off`, `idle`, `cooling`, `heating`, `preheating`, `defrosting`, `drying`, `fan` | What the unit is actually doing right now. `idle` means the unit is on but the compressor is stopped (e.g. setpoint satisfied) - same signal as the Compressor Demand binary sensor below. `preheating` means the unit holds the fan back after a heating start until the indoor coil is warm; `defrosting` means the unit is in a reverse-cycle defrost while heating, judged from the status bit that flags it, with the indoor coil as a fallback when the unit gives no status byte. `drying` with the unit switched off is the self-clean run that units listing the feature (the ZT series, for example) start after a stop to dry the indoor coil. Switching the unit off again while it shows `drying` ends the run, as pressing off a second time in the official app does. `preheating` comes from operation data and shows up only while at least one operation-data sensor is enabled: it rides along on requests that go out anyway, and the climate entity never causes a request of its own. `defrosting` needs no request, but the coil fallback only works while the coil reading is requested. In `auto` mode, `cooling`/`heating` reflects the unit's own cool/heat decision, not just the configured mode. |
 
 ## Sensors
 
