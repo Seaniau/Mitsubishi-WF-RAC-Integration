@@ -240,7 +240,26 @@ async def test_defrost_statistics_sensors_are_diagnostic_and_off_by_default(
     assert entities["last_defrost"].device_class is SensorDeviceClass.TIMESTAMP
 
 
-async def test_defrost_statistics_sensors_are_left_out_on_a_reduced_unit(
+async def test_predictive_compensation_is_diagnostic_and_off_by_default(
+    hass, platform_device
+):
+    entities = await _entities(sensor.async_setup_entry, hass, _entry(platform_device))
+    (entity,) = [
+        item
+        for item in entities
+        if isinstance(item, sensor.PredictiveCompensationSensor)
+    ]
+    assert entity.translation_key == "predictive_compensation"
+    assert entity.unique_id == f"{DOMAIN}-airco-id-predictive_compensation-sensor"
+    assert entity.entity_registry_enabled_default is False
+    assert entity.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity.state_class is SensorStateClass.MEASUREMENT
+    assert entity.device_class is None
+    assert entity.native_unit_of_measurement == UnitOfTemperature.KELVIN
+    assert entity.native_value == 0
+
+
+async def test_defrost_and_prediction_sensors_are_left_out_on_a_reduced_unit(
     hass, platform_device
 ):
     platform_device._reduced_status_block = True
@@ -248,7 +267,12 @@ async def test_defrost_statistics_sensors_are_left_out_on_a_reduced_unit(
 
     entities = await _entities(sensor.async_setup_entry, hass, entry)
 
-    assert not [e for e in entities if isinstance(e, sensor.DefrostStatisticsSensor)]
+    assert not any(
+        isinstance(
+            e, (sensor.DefrostStatisticsSensor, sensor.PredictiveCompensationSensor)
+        )
+        for e in entities
+    )
 
 
 def test_defrost_statistics_sensors_report_the_trace(platform_device):

@@ -25,11 +25,14 @@ from pywfrac import (
 )
 from pywfrac.utils import indoorTempList
 
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
 from .const import (
     CONF_EXTERNAL_TEMPERATURE_SOURCE,
     CONF_OVERSHOOT_COOL,
     CONF_OVERSHOOT_DRY,
     CONF_OVERSHOOT_HEAT,
+    DOMAIN,
     EXTERNAL_TEMPERATURE_SOURCE_NONE,
     OPERATION_MODE_COOL,
     OPERATION_MODE_DRY,
@@ -82,7 +85,23 @@ class ExternalTemperatureFeed:
         # half a degree and the room is reported half a degree colder. Kept
         # here because corrected() is what applies it to a frame.
         self.half_step: float | None = None
-        self.predictive_offset = 0.0
+        self._predictive_offset = 0.0
+
+    @property
+    def predictive_offset_signal(self) -> str:
+        """Return the per-entry signal for predictive correction changes."""
+        return f"{DOMAIN}_predictive_offset_{self._device.entry_id}"
+
+    @property
+    def predictive_offset(self) -> float:
+        """Return the extra heating correction selected for the feed."""
+        return self._predictive_offset
+
+    def set_predictive_offset(self, offset: float) -> None:
+        """Update the correction and notify the diagnostic sensor on changes."""
+        if self._predictive_offset != offset:
+            self._predictive_offset = offset
+            async_dispatcher_send(self._device.hass, self.predictive_offset_signal)
 
     @property
     def suspended(self) -> bool:

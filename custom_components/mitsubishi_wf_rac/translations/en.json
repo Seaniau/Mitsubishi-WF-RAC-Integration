@@ -350,6 +350,9 @@
       "indoor_humidity": {
         "name": "Humidity"
       },
+      "predictive_compensation": {
+        "name": "Predictive compensation"
+      },
       "setpoint_compensation": {
         "name": "Setpoint compensation"
       },

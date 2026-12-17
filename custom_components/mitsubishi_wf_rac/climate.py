@@ -429,7 +429,7 @@ class AircoClimate(WfRacEntity, ClimateEntity, RestoreEntity):
         """Discard the correction and cancel pending aging on reset or removal."""
         if self._prediction is not None:
             self._prediction.reset()
-            self.coordinator.external_temperature.predictive_offset = 0.0
+            self.coordinator.external_temperature.set_predictive_offset(0.0)
         self._stop_prediction_timer()
 
     @callback
@@ -466,7 +466,7 @@ class AircoClimate(WfRacEntity, ClimateEntity, RestoreEntity):
             heating=self._attr_hvac_action == HVACAction.HEATING,
             defrosting=self._attr_hvac_action == HVACAction.DEFROSTING,
         )
-        feed.predictive_offset = prediction.offset
+        feed.set_predictive_offset(prediction.offset)
         if not prediction.offset:
             self._stop_prediction_timer()
         elif self._cancel_prediction_timer is None:

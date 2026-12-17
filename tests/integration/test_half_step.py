@@ -10,7 +10,10 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    MockEntityPlatform,
+)
 from pywfrac import AirconCommands
 
 from custom_components.mitsubishi_wf_rac.climate import AircoClimate
@@ -24,7 +27,9 @@ from custom_components.mitsubishi_wf_rac.const import (
     HVAC_TRANSLATION,
 )
 from custom_components.mitsubishi_wf_rac.coordinator import Device
+from custom_components.mitsubishi_wf_rac.sensor import PredictiveCompensationSensor
 from homeassistant.components.climate.const import HVACMode
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.restore_state import RestoredExtraData
 from homeassistant.util import dt as dt_util
 
@@ -133,6 +138,13 @@ async def test_predictive_heat_stacks_with_fixed_and_half_step_offsets(
     entity = _entity(device)
     entity.async_get_last_extra_data = AsyncMock(return_value=None)
     await entity.async_added_to_hass()
+    diagnostic = PredictiveCompensationSensor(device)
+    registry = er.async_get(device.hass)
+    registry.async_get_or_create(
+        "sensor", DOMAIN, diagnostic.unique_id, disabled_by=None
+    )
+    platform = MockEntityPlatform(device.hass, domain="sensor", platform_name=DOMAIN)
+    await platform.async_add_entities([diagnostic])
     try:
         await entity.async_set_temperature(temperature=21.5)
         assert device.external_temperature.half_step == 21
@@ -158,20 +170,32 @@ async def test_predictive_heat_stacks_with_fixed_and_half_step_offsets(
         attrs = entity.extra_state_attributes
         if enabled:
             assert attrs["predictive_heating_compensation"] == 0.75
+            assert float(device.hass.states.get(diagnostic.entity_id).state) == 0.75
             # The protocol lookup table spells this quarter-degree slot 21.7 °C.
             assert attrs["external_temperature_last_sent"] == 21.7
             assert attrs["external_temperature_rate_c_per_min"] == pytest.approx(0.167)
             schedule.assert_called_once()
             clock.return_value = 1500.0
             entity._handle_coordinator_update()
+            await device.hass.async_block_till_done()
+            assert float(device.hass.states.get(diagnostic.entity_id).state) == 0
             assert _fed(device) == 21.0
             cancel_timer.assert_called_once()
         else:
-            assert "predictive_heating_compensation" not in attrs
+            assert (
+                not {
+                    "external_temperature_rate_c_per_min",
+                    "predictive_heating_compensation",
+                    "external_temperature_last_sent",
+                }
+                & attrs.keys()
+            )
+            assert float(device.hass.states.get(diagnostic.entity_id).state) == 0
             schedule.assert_not_called()
         device.async_queue_command.assert_not_awaited()
         device.maybe_request_service_data.assert_called_once()
     finally:
+        await platform.async_reset()
         entity._call_on_remove_callbacks()
     assert device.external_temperature.predictive_offset == 0
     if enabled:
